@@ -26,6 +26,7 @@ lib/capacity.ps1
 lib/capacity.sh
 lib/cpanel.ps1
 lib/cpanel.sh
+lib/crypto_currency.sh
 lib/distro.ps1
 lib/distro.sh
 lib/interworx.ps1
@@ -72,6 +73,8 @@ skills/grammar/audit-system/manifest.json
 skills/grammar/audit-system/SKILL.md
 skills/grammar/check-capacity/manifest.json
 skills/grammar/check-capacity/SKILL.md
+skills/grammar/check-crypto-currency/manifest.json
+skills/grammar/check-crypto-currency/SKILL.md
 skills/grammar/check-data-footprint/manifest.json
 skills/grammar/check-data-footprint/SKILL.md
 skills/grammar/check-log-retention/manifest.json

@@ -34,6 +34,11 @@ a plain `/watchman report` (that just prints).
    a new finding ≥ `WATCHMAN_NOTIFY_MIN_SEVERITY`, OR a regression occurred and
    `WATCHMAN_NOTIFY_ON_REGRESSION=yes`, OR (workstation) a new outbound destination and
    `WATCHMAN_NOTIFY_ON_NEW_OUTBOUND=yes`. Otherwise **send nothing** and exit quietly.
+   Severity order is critical > high > medium > low > info. An `info` finding never
+   triggers mail on its own: not when new, not when regressed, and not when
+   `WATCHMAN_NOTIFY_MIN_SEVERITY` is set to `info` (read that as `low`). Info findings
+   such as `sshd_no_pq_kex` on an OpenSSH 8.x host are advice for the report, not alerts.
+   They may still appear in the body of a mail that something else triggered.
 3. **Build the body** from `report-status` output. Subject should name the machine and
    lead with the headline (e.g. "watchman: 1 REGRESSED, 2 new high on <host>"). When the
    loop is driven by the **headless schedule** (cron/systemd via `watchman run`) there is

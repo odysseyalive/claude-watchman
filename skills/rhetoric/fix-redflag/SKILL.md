@@ -130,7 +130,12 @@ forum hearsay, and prefer current pages over stale ones. Then:
    `safe`, offer ("apply now?"), and on a yes apply and set status `fixed`. For
    `review`, show the exact diff/command, offer it, get a yes for THIS finding, then
    apply via the resolver (`WM_APPLY=1 bash lib/wm firewall_allow`/`WM_APPLY=1 bash lib/wm
-   firewall_deny` show and confirm the exact rule; config edits via Edit). For `manual`,
+   firewall_deny` show and confirm the exact rule; config edits via Edit). An
+   `f2b_cdn_edge_*` finding is a config edit: show the output of
+   `bash lib/wm sectools_cdn_edge_template <jail>`, write it to `filter.d/<jail>.local` on a yes
+   (if that file exists, it is an overwrite — stop-warn-ask), reload the jail, and offer
+   `fail2ban-client set <jail> unbanip <ip>` for banned edges. Never substitute a blanket
+   `ignoreip` of the CDN ranges. For `manual`,
    set status `in-review` and hand back a **drafted, ready-to-paste artifact** (the actual
    header line, config snippet, or command, researched and scoped to this host) plus where
    it goes — not generic advice — and do not change the system.

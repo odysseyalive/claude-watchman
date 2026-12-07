@@ -62,7 +62,13 @@ server-only, via `lib/profile.sh`).
    It emits: an `info` **inventory** row per present tool (`check_id=sectool_inventory`,
    `target=<tool>`); a **health** row when a present tool is degraded — inactive, no jails,
    zero audit rules (`check_id=sectool_health`, `review` tier); and an **absent-defense** row
-   per uncovered class (`check_id=defense_gap_*`, `manual` tier). No rows beyond inventory =
+   per uncovered class (`check_id=defense_gap_*`, `manual` tier). When nginx trusts CDN
+   ranges (`set_real_ip_from`) and fail2ban is present, it also emits the **CDN edge** rows,
+   all `review` tier with `target=<jail>`: `f2b_cdn_edge_ban` (a recent fail2ban ban landed on
+   an address inside a trusted CDN range — an outage, not an attacker), `f2b_cdn_edge_unguarded`
+   (a jail keys on access.log field 1 with no edge guard; a 400 raised during header parsing is
+   logged before realip runs, so field 1 is the edge), and `f2b_cdn_edge_guard_drift` (the
+   guard's ranges no longer match `set_real_ip_from`). No rows beyond inventory =
    the defenses are present and healthy.
 3. **Journal each record** through the dispatcher exactly as emitted (pass `"" ""` for
    family/profile — `journal_upsert` auto-resolves them):
@@ -72,8 +78,11 @@ server-only, via `lib/profile.sh`).
 4. **Tiers — never apply.** Inventory rows are `info`/`safe` context. A `sectool_health` row is
    `review`: the fix (e.g. `systemctl enable --now <unit>`) is shown and confirmed per-finding by
    the operator-run `watchman fix` — never the loop. A `defense_gap_*` row is `manual`: installing
-   software is the operator's call; explain it and hand it back. NEVER install, enable, or
-   configure a tool here.
+   software is the operator's call; explain it and hand it back. An `f2b_cdn_edge_*` row's fix
+   is the `filter.d/<jail>.local` that `bash lib/wm sectools_cdn_edge_template <jail>` prints
+   (ranges from the host's own `set_real_ip_from`), applied by `watchman fix`. Never suggest a
+   blanket `ignoreip` of the CDN ranges: real visitors come from them too (WARP, iCloud Private
+   Relay, Workers). NEVER install, enable, or configure a tool here.
 5. **Summarize.** Lead with the most important gap (e.g. a public server with no brute-force
    protection) or any degraded defense; then name the protective tools that ARE present and
    healthy. If everything is covered, say the box's defensive tooling looks complete.
@@ -85,7 +94,10 @@ All claude-watchman functions below are reached via `bash lib/wm <function>` —
 dispatcher sources these libs internally; never `source lib/…` directly.
 
 - `lib/sectools.sh` — `sectools_scan` (the registry + observe engine), `sectools_present`
-  (present tools for the summary). Knob: `WATCHMAN_FLAG_AV_ABSENT` (flag absent antivirus; off by default).
+  (present tools for the summary), `sectools_cdn_edge_scan` / `sectools_cdn_realip_ranges` /
+  `sectools_cdn_edge_template` (CDN edge bans; the template is printed, never written). Knobs:
+  `WATCHMAN_FLAG_AV_ABSENT` (flag absent antivirus; off by default), `WATCHMAN_CDN_BAN_DAYS`
+  (edge-ban lookback, default 7).
 - `lib/distro.sh` — `pkg_is_installed`, `service_status`, `pkg_install_cmd`, `watchman_family`.
 - `lib/profile.sh` — `profile_severity` for `sectool_health` / `defense_gap_*` (single source of
   severity + profile-gating; rootkit/audit gaps are server-only).

@@ -58,6 +58,7 @@ oom_recent_kill:high:high
 integrity_modified_files:high:medium
 shell_history_integrity:high:high
 security_currency:medium:medium
+crypto_currency:medium:medium
 diagnostic_deferred:info:info
 self_footprint:info:info
 service_inventory:info:info
@@ -68,6 +69,9 @@ defense_gap_rootkit:low:-
 defense_gap_audit:low:-
 defense_gap_integrity:low:low
 defense_gap_antivirus:low:low
+f2b_cdn_edge_ban:high:-
+f2b_cdn_edge_unguarded:medium:-
+f2b_cdn_edge_guard_drift:medium:-
 cpanel_cphulk_disabled:high:-
 cpanel_eol_php:medium:-
 cpanel_autoupdate_off:medium:-

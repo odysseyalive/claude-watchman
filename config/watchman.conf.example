@@ -12,7 +12,7 @@ WATCHMAN_USER=root               # claude-watchman runs as root (no dedicated se
 
 # --- Loop thresholds --------------------------------------------------------
 # The loop emails only when the delta crosses these. A quiet machine stays quiet.
-WATCHMAN_NOTIFY_MIN_SEVERITY=high   # email when a NEW finding is >= this severity
+WATCHMAN_NOTIFY_MIN_SEVERITY=high   # email when a NEW finding is >= this severity (info never emails)
 WATCHMAN_NOTIFY_ON_REGRESSION=yes   # always email when a fixed finding REGRESSES
 WATCHMAN_NOTIFY_ON_NEW_OUTBOUND=yes # (workstation) email on new outbound destinations
 

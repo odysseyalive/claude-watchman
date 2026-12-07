@@ -35,10 +35,17 @@ function _ret_human([long]$b) {
     while ($v -ge 1024 -and $i -lt 5) { $v /= 1024; $i++ }
     if ($i -eq 0) { return "$([long]$v)B" } else { return ('{0:N1}{1}' -f $v, $u[$i]) }
 }
+# A backup's own -wal/-shm sidecars belong to it and are not backups themselves:
+# filter them out (counting them made prune delete real backups early) and size /
+# remove them with their parent via _ret_backup_bytes and retention_prune_files.
 function _ret_backups {
     $d = _ret_journal_dir
     Get-ChildItem -LiteralPath $d -Filter 'findings.db.backup-*' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notmatch '-(shm|wal)$' } |
         Sort-Object LastWriteTime -Descending
+}
+function _ret_backup_bytes($f) {
+    return [long]$f.Length + (_ret_bytes ($f.FullName + '-wal')) + (_ret_bytes ($f.FullName + '-shm'))
 }
 
 # --- retention_report (READ-ONLY) -------------------------------------------
@@ -51,7 +58,7 @@ function retention_report {
         "{0}`t{1}`t{2}" -f $bytes, (_ret_human ([long]$bytes)), $label
     }
     $script:__rettotal = [long]0
-    $bk = @(_ret_backups); $bbytes = [long]0; foreach ($f in $bk) { $bbytes += $f.Length }
+    $bk = @(_ret_backups); $bbytes = [long]0; foreach ($f in $bk) { $bbytes += _ret_backup_bytes $f }
     $offsets = (_ret_bytes (Join-Path $d 'log-offsets.txt')) + (_ret_bytes (Join-Path $d 'monitor-offsets.txt')) + (_ret_bytes (Join-Path $d 'network-baseline.txt'))
     _row (_ret_bytes (Join-Path $d 'findings.db')) 'findings.db (active journal)'
     _row ((_ret_bytes (Join-Path $d 'findings.db-wal')) + (_ret_bytes (Join-Path $d 'findings.db-shm'))) 'findings.db WAL/SHM sidecars'
@@ -70,7 +77,7 @@ function retention_total_mb {
         $total += _ret_bytes (Join-Path $d $f)
     }
     $total += _ret_dir_bytes (Join-Path $d 'monitor-state')
-    foreach ($f in @(_ret_backups)) { $total += $f.Length }
+    foreach ($f in @(_ret_backups)) { $total += _ret_backup_bytes $f }
     [long]($total / 1MB)
 }
 
@@ -89,7 +96,7 @@ function retention_file_candidates {
     $bk = @(_ret_backups)
     if ($bk.Count -gt $keep) {
         $old = $bk[$keep..($bk.Count-1)]
-        $bytes = [long]0; foreach ($f in $old) { $bytes += $f.Length }
+        $bytes = [long]0; foreach ($f in $old) { $bytes += _ret_backup_bytes $f }
         "$($old.Count)`t$bytes`t$(_ret_human $bytes)`told findings.db backups beyond newest $keep -> delete"
     }
 
@@ -128,7 +135,10 @@ function retention_prune_files {
     $bk = @(_ret_backups)
     if ($bk.Count -gt $keep) {
         $removed = 0
-        foreach ($f in $bk[$keep..($bk.Count-1)]) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue; $removed++ }
+        foreach ($f in $bk[$keep..($bk.Count-1)]) {
+            foreach ($p in @($f.FullName, ($f.FullName + '-wal'), ($f.FullName + '-shm'))) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+            $removed++
+        }
         if ($removed -gt 0) { Write-Warning "retention: removed $removed old findings.db backup(s) (kept newest $keep)." }
     }
 

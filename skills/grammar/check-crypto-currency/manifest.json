@@ -1,0 +1,14 @@
+{
+  "skill": "check-crypto-currency",
+  "stage": "grammar",
+  "reads": ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d", "webserver_config_roots"],
+  "commands": [
+    { "family": "sshd", "args": "-T", "needs_sudo": false },
+    { "family": "ssh", "args": "-Q *", "needs_sudo": false },
+    { "family": "openssl", "args": "list *", "needs_sudo": false }
+  ],
+  "resolver_ops": [],
+  "fixes": [
+    { "op": "config_edit", "risk_tier": "review", "needs_sudo": true }
+  ]
+}

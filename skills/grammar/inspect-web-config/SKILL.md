@@ -97,7 +97,12 @@ All claude-watchman functions below are reached via `bash lib/wm <function>` (ne
 direct `source`); the lib files are where they live.
 
 - `lib/distro.sh` — `webserver_detect`, `webserver_config_roots`, `webserver_log_paths`
-  (config-derived web-server discovery; the entry point for finding each site's config).
+  (config-derived web-server discovery; the entry point for finding each site's config),
+  and `webserver_directive <nginx_name> <apache_name>` (every uncommented occurrence of one
+  directive as `server \t file:line \t value`; check-crypto-currency reads TLS certificate
+  paths and curve pins through it).
+- `lib/sectools.sh` — owns the nginx `set_real_ip_from` × fail2ban CDN-edge-ban check
+  (`f2b_cdn_edge_*`, journaled by `inventory-security-tools`); this skill does not duplicate it.
 - `lib/profile.sh` — `profile_severity` (`web_cors_policy`, `web_security_headers`),
   `profile_runs_check` (server-only direction).
 - `lib/journal.sh` — `journal_upsert` (per-site findings; `target=<server_name>` is the

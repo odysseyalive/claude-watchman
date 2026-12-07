@@ -55,8 +55,15 @@ _ret_human() {
     }'
 }
 
-# Newline-sentinel list of the journal's backup files, newest first.
-_ret_backups() { ls -1t "$JOURNAL_DIR"/findings.db.backup-* 2>/dev/null; }
+# Newline-sentinel list of the journal's backup files, newest first. A backup taken
+# while the journal was in WAL mode can leave its own -wal/-shm sidecars beside it;
+# those are part of that backup, not backups themselves, so they are filtered out
+# here (counting them made prune delete real backups early) and sized/removed with
+# their parent via _ret_backup_bytes and retention_prune_files.
+_ret_backups() { ls -1t "$JOURNAL_DIR"/findings.db.backup-* 2>/dev/null | grep -vE -- '-(shm|wal)$'; }
+
+# Bytes of one backup plus its -wal/-shm sidecars (0 for any that are absent).
+_ret_backup_bytes() { echo $(( $(_ret_bytes "$1") + $(_ret_bytes "$1-wal") + $(_ret_bytes "$1-shm") )); }
 
 # --- retention_report (READ-ONLY) -------------------------------------------
 # Per-artifact byte breakdown plus a total, one "<bytes>\t<human>\t<label>" row
@@ -77,7 +84,7 @@ retention_report() {
               + $(_ret_bytes "$JOURNAL_DIR/wp-uploads-baseline.txt") ))
     bbytes=0; bcount=0
     local f
-    while IFS= read -r f; do [[ -n "$f" ]] || continue; bbytes=$(( bbytes + $(_ret_bytes "$f") )); bcount=$(( bcount + 1 )); done < <(_ret_backups)
+    while IFS= read -r f; do [[ -n "$f" ]] || continue; bbytes=$(( bbytes + $(_ret_backup_bytes "$f") )); bcount=$(( bcount + 1 )); done < <(_ret_backups)
 
     _ret_row() { printf '%s\t%s\t%s\n' "$1" "$(_ret_human "$1")" "$2"; total=$(( total + $1 )); }
     _ret_row "$db"      "findings.db (active journal)"
@@ -99,7 +106,7 @@ retention_total_mb() {
         total=$(( total + $(_ret_bytes "$JOURNAL_DIR/$f") ))
     done
     total=$(( total + $(_ret_dir_bytes "$JOURNAL_DIR/monitor-state") ))
-    while IFS= read -r f; do [[ -n "$f" ]] && total=$(( total + $(_ret_bytes "$f") )); done < <(_ret_backups)
+    while IFS= read -r f; do [[ -n "$f" ]] && total=$(( total + $(_ret_backup_bytes "$f") )); done < <(_ret_backups)
     echo $(( total / 1024 / 1024 ))
 }
 
@@ -125,7 +132,7 @@ retention_file_candidates() {
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
         count=$(( count + 1 ))
-        (( count > keep )) && bytes=$(( bytes + $(_ret_bytes "$f") ))
+        (( count > keep )) && bytes=$(( bytes + $(_ret_backup_bytes "$f") ))
     done < <(_ret_backups)
     if (( count > keep )); then
         out+="$(( count - keep ))	$bytes	$(_ret_human "$bytes")	old findings.db backups beyond newest $keep → delete"$'\n'
@@ -179,7 +186,7 @@ retention_prune_files() {
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
         n=$(( n + 1 ))
-        if (( n > keep )); then rm -f "$f" && removed=$(( removed + 1 )); fi
+        if (( n > keep )); then rm -f "$f" "$f-wal" "$f-shm" && removed=$(( removed + 1 )); fi
     done < <(_ret_backups)
     (( removed > 0 )) && echo "retention: removed $removed old findings.db backup(s) (kept newest $keep)." >&2
 

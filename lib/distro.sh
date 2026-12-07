@@ -805,6 +805,44 @@ webserver_docroots() {
 
 log_path_lynis() { echo /var/log/lynis-report.dat; }
 
+# webserver_directive <nginx_name|-> <apache_name|-> — every uncommented occurrence of a
+# directive in the web-server configs webserver_detect finds, one per line:
+#   <server> \t <file>:<line> \t <value>
+# The shared config reader for engines that need one directive's values (TLS certificate
+# paths, curve pins, set_real_ip_from) without re-implementing the walk. Same scope as
+# webserver_docroots: the nginx root recursively, Apache roots limited to *.conf, the
+# directive must start the line, the nginx trailing ';' and trailing comments are dropped.
+# Apache names match case-insensitively. Pass '-' to skip a server. Read-only.
+webserver_directive() {
+    local ng="${1:--}" ap="${2:--}" server root ar
+    _wd_strip() {   # file:line:text → file:line \t value
+        awk -v s="$1" '{
+            i = index($0, ":"); j = index(substr($0, i + 1), ":")
+            loc = substr($0, 1, i + j - 1); t = substr($0, i + j + 1)
+            sub(/^[ \t]*[^ \t]+[ \t]+/, "", t); sub(/[ \t]+#.*$/, "", t)
+            sub(/[ \t]*;[ \t]*$/, "", t); sub(/[ \t]+$/, "", t)
+            if (t != "") print s "\t" loc "\t" t }'
+    }
+    while IFS=$'\t' read -r server root; do
+        case "$server" in
+            nginx)
+                [[ "$ng" != - && -n "$root" && -d "$root" ]] || continue
+                { grep -rnE "^[[:space:]]*${ng}[[:space:]]+" "$root" 2>/dev/null || true; } | _wd_strip nginx
+                ;;
+            apache)
+                [[ "$ap" != - ]] || continue
+                local aroots=()
+                [[ -n "$root" && -d "$root" ]] && aroots+=("$root")
+                for ar in /etc/apache2 /etc/httpd; do [[ -d "$ar" && "$ar" != "$root" ]] && aroots+=("$ar"); done
+                for ar in "${aroots[@]}"; do
+                    { grep -rniE --include='*.conf' "^[[:space:]]*${ap}[[:space:]]+" "$ar" 2>/dev/null || true; } | _wd_strip apache
+                done
+                ;;
+        esac
+    done < <(webserver_detect)
+    return 0
+}
+
 # --- Mandatory Access Control ----------------------------------------------
 # Three DIFFERENT findings, never one. Echoes "layer:state" so the skill journals
 # the correct family-specific finding (and never checks AppArmor on RHEL, etc.).
