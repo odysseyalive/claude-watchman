@@ -1018,3 +1018,69 @@ interworx_log_paths() {
     done
     return 0
 }
+
+# --- Host summary (report header) ------------------------------------------
+# The "which machine is this, and how is it doing" block that report-status puts at the
+# top of the email/audit report. READ-ONLY and cheap: every value comes from a local file
+# or a local syscall-backed command, never a network lookup — the IP is the kernel's
+# route-table answer (`ip route get` sends no packet), and the FQDN is the node name or a
+# local /etc/hosts alias, NOT `hostname -f` (that can query DNS). Not a mutator.
+# One "<key>\t<value>" line per fact; a fact that cannot be read prints "unknown" so the
+# report never has a hole. Keys: hostname fqdn ip os kernel uptime load cores memory
+# disk_root tz family profile.
+host_summary() {
+    local host fqdn ip="" os="" kernel uptime="" load="" cores="" mem="" disk=""
+    host="$(uname -n 2>/dev/null)"; host="${host%%.*}"
+    fqdn="$(uname -n 2>/dev/null)"
+    if [[ "$fqdn" != *.* && -r /etc/hosts && -n "$host" ]]; then
+        # First dotted alias on an /etc/hosts line that names this host (local file only).
+        fqdn="$(awk -v h="$host" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == h) { for (j = 2; j <= NF; j++) if ($j ~ /\./ && index($j, h ".") == 1) { print $j; exit } } }' /etc/hosts 2>/dev/null)"
+        [[ -n "$fqdn" ]] || fqdn="$host"
+    fi
+    kernel="$(uname -r 2>/dev/null)"
+
+    if [[ "$_WM_UNAME" == Darwin ]]; then
+        ip="$(ipconfig getifaddr en0 2>/dev/null || true)"
+        os="$(sw_vers -productName 2>/dev/null) $(sw_vers -productVersion 2>/dev/null)"
+        local boot now; boot="$(sysctl -n kern.boottime 2>/dev/null | sed -E 's/.*sec = ([0-9]+).*/\1/')"
+        now="$(date +%s)"
+        [[ "$boot" =~ ^[0-9]+$ ]] && uptime="$(( now - boot ))"
+        load="$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2, $3}')"
+        cores="$(sysctl -n hw.ncpu 2>/dev/null)"
+        local memb; memb="$(sysctl -n hw.memsize 2>/dev/null)"
+        [[ "$memb" =~ ^[0-9]+$ ]] && mem="$(awk -v b="$memb" 'BEGIN { printf "total %.1f GiB", b / 1073741824 }')"
+    else
+        if command -v ip >/dev/null 2>&1; then
+            ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }')"
+        fi
+        if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+            ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+        fi
+        # shellcheck disable=SC1091
+        [[ -r /etc/os-release ]] && os="$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-${NAME:-}}")"
+        [[ -r /proc/uptime ]] && uptime="$(awk '{ printf "%d", $1 }' /proc/uptime 2>/dev/null)"
+        [[ -r /proc/loadavg ]] && load="$(awk '{ print $1, $2, $3 }' /proc/loadavg 2>/dev/null)"
+        cores="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
+        [[ -r /proc/meminfo ]] && mem="$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 }
+            END { if (t > 0) printf "%.1f GiB used of %.1f GiB (%d%%)", (t - a) / 1048576, t / 1048576, (t - a) * 100 / t }' /proc/meminfo 2>/dev/null)"
+    fi
+    if [[ "$uptime" =~ ^[0-9]+$ ]]; then
+        uptime="$(( uptime / 86400 ))d $(( uptime % 86400 / 3600 ))h $(( uptime % 3600 / 60 ))m"
+    fi
+    disk="$(df -Pk / 2>/dev/null | awk 'NR == 2 { printf "%s used of %.0f GiB", $5, $2 / 1048576 }')"
+
+    printf 'hostname\t%s\n'  "${host:-unknown}"
+    printf 'fqdn\t%s\n'      "${fqdn:-unknown}"
+    printf 'ip\t%s\n'        "${ip:-unknown}"
+    printf 'os\t%s\n'        "${os:-unknown}"
+    printf 'kernel\t%s\n'    "${kernel:-unknown}"
+    printf 'uptime\t%s\n'    "${uptime:-unknown}"
+    printf 'load\t%s\n'      "${load:-unknown}"
+    printf 'cores\t%s\n'     "${cores:-unknown}"
+    printf 'memory\t%s\n'    "${mem:-unknown}"
+    printf 'disk_root\t%s\n' "${disk:-unknown}"
+    printf 'tz\t%s\n'        "$(date '+%Z (UTC%z)' 2>/dev/null || echo unknown)"
+    printf 'family\t%s\n'    "$(watchman_family)"
+    printf 'profile\t%s\n'   "$(declare -F watchman_profile >/dev/null 2>&1 && watchman_profile || echo unknown)"
+    return 0
+}

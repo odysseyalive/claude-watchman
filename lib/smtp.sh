@@ -39,19 +39,70 @@ _smtp_load_env() {
     return 0
 }
 
-# 0 = configured (host/user/pass/recipient present), 1 = not.
+# Most recipients one report goes to. REPORT_EMAIL holds 1..SMTP_MAX_RECIPIENTS
+# addresses separated by commas (spaces around the commas allowed).
+SMTP_MAX_RECIPIENTS=4
+
+# Parse REPORT_EMAIL into the SMTP_RECIPIENTS array: split on commas, trim each
+# entry, drop empty ones, keep only plain addresses (exactly one @; no whitespace,
+# CR/LF or other control characters, quotes, angle brackets or commas, so an entry
+# can never inject a header), and keep the first SMTP_MAX_RECIPIENTS. Skipped
+# entries are named on stderr, once per REPORT_EMAIL value (smtp_send_test and
+# send_report both check configuration, so the warning would otherwise repeat).
+# Returns 0 if at least one valid address remains.
+_smtp_parse_recipients() {
+    SMTP_RECIPIENTS=()
+    local rest="${REPORT_EMAIL:-}," entry
+    local -a invalid=() extra=()
+    while [[ "$rest" == *,* ]]; do
+        entry="${rest%%,*}"; rest="${rest#*,}"
+        entry="${entry#"${entry%%[![:space:]]*}"}"
+        entry="${entry%"${entry##*[![:space:]]}"}"
+        [[ -z "$entry" ]] && continue
+        if [[ "$entry" == *[[:space:][:cntrl:]\"\'\<\>]* \
+              || ! "$entry" =~ ^[^@]+@[^@]+$ ]]; then
+            invalid+=("$entry")
+        elif (( ${#SMTP_RECIPIENTS[@]} >= SMTP_MAX_RECIPIENTS )); then
+            extra+=("$entry")
+        else
+            SMTP_RECIPIENTS+=("$entry")
+        fi
+    done
+    if (( ${#invalid[@]} + ${#extra[@]} )) && [[ "${_SMTP_WARNED_FOR:-}" != "${REPORT_EMAIL:-}" ]]; then
+        _SMTP_WARNED_FOR="${REPORT_EMAIL:-}"
+        local e
+        for e in "${invalid[@]}"; do
+            printf 'smtp: REPORT_EMAIL: skipping invalid address %q\n' "$e" >&2
+        done
+        if (( ${#extra[@]} )); then
+            echo "smtp: REPORT_EMAIL: more than $SMTP_MAX_RECIPIENTS addresses — skipping ${extra[*]}" >&2
+        fi
+    fi
+    (( ${#SMTP_RECIPIENTS[@]} > 0 ))
+}
+
+# The recipients as one display string, "a, b, c" (for the To: header and messages).
+_smtp_recipient_list() {
+    local IFS=','
+    local joined="${SMTP_RECIPIENTS[*]}"
+    printf '%s' "${joined//,/, }"
+}
+
+# 0 = configured (host/user/pass present and at least one valid recipient), 1 = not.
 smtp_is_configured() {
     _smtp_load_env || return 1
-    [[ -n "${SMTP_HOST:-}" && -n "${SMTP_USER:-}" && -n "${SMTP_PASS:-}" && -n "${REPORT_EMAIL:-}" ]]
+    [[ -n "${SMTP_HOST:-}" && -n "${SMTP_USER:-}" && -n "${SMTP_PASS:-}" ]] || return 1
+    _smtp_parse_recipients
 }
 
 # send_report SUBJECT [BODY_FILE]
-#   Reads BODY_FILE (or stdin if omitted) as the message body and emails it to
-#   REPORT_EMAIL. Degrades gracefully when unconfigured.
+#   Reads BODY_FILE (or stdin if omitted) as the message body and emails it, as ONE
+#   message, to every address in REPORT_EMAIL (up to four, comma-separated).
+#   Degrades gracefully when unconfigured.
 send_report() {
     local subject="$1" body_file="${2:-}"
     if ! smtp_is_configured; then
-        echo "smtp: mail unconfigured (.env missing or SMTP_PASS blank) — skipping dispatch." >&2
+        echo "smtp: mail unconfigured (.env missing, SMTP_PASS blank, or no valid REPORT_EMAIL) — skipping dispatch." >&2
         return 0   # not an error: the loop continues
     fi
     if ! command -v msmtp >/dev/null 2>&1; then
@@ -99,18 +150,18 @@ account default : watchman
 EOF
         {
             printf 'From: %s\n' "$SMTP_USER"
-            printf 'To: %s\n' "$REPORT_EMAIL"
+            printf 'To: %s\n' "$(_smtp_recipient_list)"
             printf 'Subject: %s\n' "$subject"
             printf 'Content-Type: text/plain; charset=UTF-8\n\n'
             if [[ -n "$body_file" && -r "$body_file" ]]; then cat "$body_file"; else cat; fi
-        } | msmtp --file="$cfg" "$REPORT_EMAIL"
+        } | msmtp --file="$cfg" -- "${SMTP_RECIPIENTS[@]}"
     ) || rc=$?
 
     if (( rc != 0 )); then
         echo "smtp: msmtp exited $rc — report not delivered." >&2
         return "$rc"
     fi
-    echo "smtp: report sent to $REPORT_EMAIL" >&2
+    echo "smtp: report sent to $(_smtp_recipient_list)" >&2
 }
 
 # smtp_send_test — send a fixed test message to prove the .env credentials and the
@@ -125,7 +176,8 @@ smtp_send_test() {
     if ! smtp_is_configured; then
         cat >&2 <<EOF
 smtp: mail is NOT configured — cannot send a test.
-      Fill in $SMTP_ENV_FILE: SMTP_HOST, SMTP_USER, SMTP_PASS, REPORT_EMAIL.
+      Fill in $SMTP_ENV_FILE: SMTP_HOST, SMTP_USER, SMTP_PASS, REPORT_EMAIL
+      (1 to 4 addresses, comma-separated).
       (Copy .env.example to .env if you have not yet.)
 EOF
         return 1
@@ -136,19 +188,21 @@ EOF
     fi
 
     local host="${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}"
-    echo "smtp: sending test to ${REPORT_EMAIL} via ${SMTP_HOST}:${SMTP_PORT:-587} ..." >&2
+    local rcpts
+    rcpts="$(_smtp_recipient_list)"
+    echo "smtp: sending test to ${rcpts} via ${SMTP_HOST}:${SMTP_PORT:-587} ..." >&2
 
     local body
     body="claude-watchman test email from ${host}.
 
 If you are reading this, SMTP delivery works: .env credentials authenticated
-to ${SMTP_HOST} and msmtp delivered to ${REPORT_EMAIL}. No findings are attached —
+to ${SMTP_HOST} and msmtp delivered to ${rcpts}. No findings are attached —
 this is only a transport check.
 
 Reports will arrive here when the loop's delta crosses a notify threshold."
 
     if printf '%s\n' "$body" | send_report "claude-watchman: test email from ${host}"; then
-        echo "smtp: test sent — check the ${REPORT_EMAIL} inbox (and spam folder)." >&2
+        echo "smtp: test sent — check the inbox of ${rcpts} (and spam folder)." >&2
         return 0
     fi
     echo "smtp: test FAILED to send (see the msmtp error above)." >&2

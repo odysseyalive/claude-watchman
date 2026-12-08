@@ -70,28 +70,69 @@ function _smtp_get([string]$key) {
     return ''
 }
 
-# $true = configured (host/user/pass/recipient all present), $false = not.
+# Most recipients one report goes to. REPORT_EMAIL holds 1..$SMTP_MAX_RECIPIENTS addresses
+# separated by commas (spaces around the commas allowed).
+$script:SMTP_MAX_RECIPIENTS = 4
+$script:SMTP_WARNED_FOR = $null
+
+# Parse REPORT_EMAIL into an array of plain addresses, the same rules as _smtp_parse_recipients in
+# lib/smtp.sh: split on commas, trim each entry, drop empty ones, keep only entries with exactly one
+# @ and no whitespace, control characters (CR/LF), quotes, angle brackets or commas (so an entry can
+# never inject a header), and keep the first $SMTP_MAX_RECIPIENTS. Skipped entries are named on
+# stderr once per REPORT_EMAIL value. UNTESTED on Windows: written to mirror the bash port.
+function _smtp_recipients {
+    $raw = _smtp_get 'REPORT_EMAIL'
+    $valid = New-Object System.Collections.Generic.List[string]
+    $invalid = New-Object System.Collections.Generic.List[string]
+    $extra = New-Object System.Collections.Generic.List[string]
+    foreach ($part in ($raw -split ',')) {
+        $entry = $part.Trim()
+        if (-not $entry) { continue }
+        if ($entry -match '[\s\p{Cc}"''<>]' -or $entry -notmatch '^[^@]+@[^@]+$') {
+            $invalid.Add($entry)
+        } elseif ($valid.Count -ge $script:SMTP_MAX_RECIPIENTS) {
+            $extra.Add($entry)
+        } else {
+            $valid.Add($entry)
+        }
+    }
+    if (($invalid.Count + $extra.Count) -and ($script:SMTP_WARNED_FOR -ne $raw)) {
+        $script:SMTP_WARNED_FOR = $raw
+        foreach ($e in $invalid) {
+            $shown = $e -replace "`r", '\r' -replace "`n", '\n'
+            [Console]::Error.WriteLine("smtp: REPORT_EMAIL: skipping invalid address '$shown'")
+        }
+        if ($extra.Count) {
+            [Console]::Error.WriteLine("smtp: REPORT_EMAIL: more than $($script:SMTP_MAX_RECIPIENTS) addresses — skipping $($extra -join ' ')")
+        }
+    }
+    return ,$valid.ToArray()
+}
+
+# $true = configured (host/user/pass present and at least one valid recipient), $false = not.
 function smtp_is_configured {
     if (-not (_smtp_load_env)) { return $false }
-    return ((_smtp_get 'SMTP_HOST') -and (_smtp_get 'SMTP_USER') -and `
-            (_smtp_get 'SMTP_PASS') -and (_smtp_get 'REPORT_EMAIL'))
+    if (-not ((_smtp_get 'SMTP_HOST') -and (_smtp_get 'SMTP_USER') -and (_smtp_get 'SMTP_PASS'))) {
+        return $false
+    }
+    return ((_smtp_recipients).Count -gt 0)
 }
 
 # send_report SUBJECT [BODY_FILE]
-#   Reads BODY_FILE (or stdin if omitted) as the message body and emails it to REPORT_EMAIL.
-#   Degrades gracefully when unconfigured: logs to stderr and returns $true so the loop continues.
+#   Reads BODY_FILE (or stdin if omitted) as the message body and emails it, as ONE message, to
+#   every address in REPORT_EMAIL (up to four, comma-separated). Degrades gracefully when unconfigured: logs to stderr and returns $true so the loop continues.
 function send_report {
     param([string]$subject, [string]$body_file = '')
 
     if (-not (smtp_is_configured)) {
-        [Console]::Error.WriteLine('smtp: mail unconfigured (.env missing or SMTP_PASS blank) — skipping dispatch.')
+        [Console]::Error.WriteLine('smtp: mail unconfigured (.env missing, SMTP_PASS blank, or no valid REPORT_EMAIL) — skipping dispatch.')
         return $true   # not an error: the loop continues
     }
 
     $smtpHost = _smtp_get 'SMTP_HOST'
     $smtpUser = _smtp_get 'SMTP_USER'
     $smtpPass = _smtp_get 'SMTP_PASS'
-    $recipient = _smtp_get 'REPORT_EMAIL'
+    $recipients = _smtp_recipients
     $port = _smtp_get 'SMTP_PORT'
     if (-not $port) { $port = '587' }
     $portNum = 587
@@ -111,7 +152,7 @@ function send_report {
     try {
         $mail = New-Object System.Net.Mail.MailMessage
         $mail.From = New-Object System.Net.Mail.MailAddress($smtpUser)
-        $mail.To.Add($recipient)
+        foreach ($r in $recipients) { $mail.To.Add($r) }
         $mail.Subject = $subject
         $mail.Body = $body
         $mail.BodyEncoding = [System.Text.Encoding]::UTF8
@@ -128,7 +169,7 @@ function send_report {
         $client.EnableSsl = $true
 
         $client.Send($mail)
-        [Console]::Error.WriteLine("smtp: report sent to $recipient")
+        [Console]::Error.WriteLine("smtp: report sent to $($recipients -join ', ')")
         return $true
     } catch {
         [Console]::Error.WriteLine("smtp: send failed — $($_.Exception.Message). Report not delivered.")
@@ -149,14 +190,14 @@ function send_report {
 function smtp_send_test {
     if (-not (smtp_is_configured)) {
         [Console]::Error.WriteLine('smtp: mail is NOT configured — cannot send a test.')
-        [Console]::Error.WriteLine("      Fill in $($script:SMTP_ENV_FILE): SMTP_HOST, SMTP_USER, SMTP_PASS, REPORT_EMAIL.")
+        [Console]::Error.WriteLine("      Fill in $($script:SMTP_ENV_FILE): SMTP_HOST, SMTP_USER, SMTP_PASS, REPORT_EMAIL (1 to 4 addresses, comma-separated).")
         [Console]::Error.WriteLine('      (Copy .env.example to .env if you have not yet.)')
         return $false
     }
 
     $smtpHost = _smtp_get 'SMTP_HOST'
     $port = _smtp_get 'SMTP_PORT'; if (-not $port) { $port = '587' }
-    $recipient = _smtp_get 'REPORT_EMAIL'
+    $recipient = (_smtp_recipients) -join ', '
     $machine = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else {
         try { [System.Net.Dns]::GetHostName() } catch { 'unknown' }
     }
@@ -174,7 +215,7 @@ Reports will arrive here when the loop's delta crosses a notify threshold.
 "@
 
     if ($body | send_report "claude-watchman: test email from $machine") {
-        [Console]::Error.WriteLine("smtp: test sent — check the $recipient inbox (and spam folder).")
+        [Console]::Error.WriteLine("smtp: test sent — check the inbox of $recipient (and spam folder).")
         return $true
     }
     [Console]::Error.WriteLine('smtp: test FAILED to send (see the error above).')

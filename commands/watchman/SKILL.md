@@ -62,8 +62,11 @@ For any other unrecognized argument, list the in-session verbs and stop.
    `skills/logic/prioritize-redflags`.
 
 Journal every finding through `lib/journal.sh` (create-or-update; never duplicate). Do
-**not** apply any remediation. When done, tell the operator to run `/watchman report`
-for the summary.
+**not** apply any remediation. When done, execute `skills/rhetoric/report-status/SKILL.md`
+exactly and print its summary-first report as the audit's closing output — the same layout
+the email uses (server name and IP, scan time, server stats, a numbered "At a glance" list
+ordered by importance, then one subheaded section per item). Do not just point the operator
+at `/watchman report`; the report is the audit's result.
 
 **This session cannot fix anything — say so.** `audit` (whether launched with `watchman
 audit`, `watchman safe`, or typed live) runs under the DEFAULT read-only profile, where

@@ -166,7 +166,7 @@ Then edit `.env` and set these keys:
 | `SMTP_PORT` | `587` for STARTTLS (the usual choice), `465` for implicit TLS. |
 | `SMTP_USER` | Auth user for the relay, and the `From:` address. |
 | `SMTP_PASS` | App password / relay secret. **Leave blank to disable email.** |
-| `REPORT_EMAIL` | The inbox where reports land (your operator address). |
+| `REPORT_EMAIL` | The inbox where reports land (your operator address). Up to four addresses, comma-separated, e.g. `ops@example.com, admin@example.com`; one message goes to all of them. |
 
 **Email is optional.** If `SMTP_PASS` is left blank, mail is treated as unconfigured: the
 loop logs "unconfigured" and skips sending instead of crashing, so you can run `audit`,

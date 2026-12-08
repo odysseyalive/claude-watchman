@@ -39,13 +39,19 @@ a plain `/watchman report` (that just prints).
    `WATCHMAN_NOTIFY_MIN_SEVERITY` is set to `info` (read that as `low`). Info findings
    such as `sshd_no_pq_kex` on an OpenSSH 8.x host are advice for the report, not alerts.
    They may still appear in the body of a mail that something else triggered.
-3. **Build the body** from `report-status` output. Subject should name the machine and
+3. **Build the body** from `report-status`: the body IS its summary-first, plain-text
+   layout (report-status steps 6 and 7 are its one definition; follow them as written):
+   header with the server name, local IP and scan time, server stats, the numbered
+   "At a glance" list, one subheaded section per action item, then also-noted, the
+   fixed/ignored tally and the trend. Subject should name the machine and
    lead with the headline (e.g. "watchman: 1 REGRESSED, 2 new high on <host>"). When the
    loop is driven by the **headless schedule** (cron/systemd via `watchman run`) there is
    no live token meter, so append the run-cost ledger to the body — run `bash lib/wm
    schedule_ledger_summary` and add its output under a "Headless run cost" footer so the
    operator still sees what the scheduled passes have spent. (It self-describes as "none
    yet" when only the visible tmux `/loop` is in use, so it is always safe to include.)
+   The footer goes at the very end, after the report-status layout, in the same plain-text
+   heading style.
 4. **Dispatch** via `bash lib/wm send_report "<subject>" <body_file>` in `lib/smtp.sh`. Never read
    `.env` or SMTP creds directly — `smtp.sh` is the only gate.
 5. **Degrade gracefully.** If mail is unconfigured (`.env` missing / `SMTP_PASS` blank)

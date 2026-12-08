@@ -366,3 +366,56 @@ function windows_hardening_scan {
     }
     "hardening: $($script:_h_passed)/$($script:_h_checks) checks passed"
 }
+
+# --- Host summary (report header) -------------------------------------------
+# Windows counterpart of host_summary in lib/distro.sh: the "which machine is this, and how is
+# it doing" block report-status puts at the top of the email/audit report. READ-ONLY and cheap,
+# local CIM/registry reads only, never a DNS or network lookup (the IP is the address on the
+# default route's interface; the FQDN is the computer name plus its locally configured domain).
+# Same "<key>`t<value>" contract and keys; Windows has no load average, so `load` reports the
+# current CPU load percentage instead. Any fact that cannot be read prints 'unknown'.
+# UNTESTED ON WINDOWS: written to the same guarded pattern as the rest of this file and
+# smoke-run only on a non-Windows host, where most keys fall back to 'unknown'.
+function host_summary {
+    $u = 'unknown'
+    $h = [ordered]@{ hostname = $u; fqdn = $u; ip = $u; os = $u; kernel = $u; uptime = $u; load = $u
+                     cores = $u; memory = $u; disk_root = $u; tz = $u; family = 'windows'; profile = $u }
+    if ($env:COMPUTERNAME) { $h.hostname = $env:COMPUTERNAME.ToLower(); $h.fqdn = $h.hostname }
+    $cs = $null; $osi = $null
+    if (_have 'Get-CimInstance') {
+        try { $cs  = Get-CimInstance Win32_ComputerSystem  -ErrorAction Stop } catch {}
+        try { $osi = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch {}
+    }
+    if ($cs -and $cs.PartOfDomain -and $cs.Domain) { $h.fqdn = "$($h.hostname).$($cs.Domain.ToLower())" }
+    if (_have 'Get-NetRoute') {
+        try {
+            $r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1
+            $a = Get-NetIPAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
+            if ($a.IPAddress) { $h.ip = $a.IPAddress }
+        } catch {}
+    }
+    if ($osi) {
+        $h.os = $osi.Caption; $h.kernel = $osi.Version
+        try {
+            $up = (Get-Date) - $osi.LastBootUpTime
+            $h.uptime = '{0}d {1}h {2}m' -f $up.Days, $up.Hours, $up.Minutes
+        } catch {}
+        try {
+            $t = [double]$osi.TotalVisibleMemorySize; $f = [double]$osi.FreePhysicalMemory
+            if ($t -gt 0) { $h.memory = '{0:N1} GiB used of {1:N1} GiB ({2:N0}%)' -f (($t - $f) / 1048576), ($t / 1048576), (($t - $f) * 100 / $t) }
+        } catch {}
+    }
+    try {
+        $p = Get-CimInstance Win32_Processor -ErrorAction Stop | Measure-Object -Property LoadPercentage -Average
+        if ($null -ne $p.Average) { $h.load = 'cpu {0:N0}%' -f $p.Average }
+    } catch {}
+    $h.cores = [Environment]::ProcessorCount
+    try {
+        $sd = if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }
+        $d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -ErrorAction Stop
+        if ($d.Size -gt 0) { $h.disk_root = '{0:N0}% used of {1:N0} GiB' -f ((($d.Size - $d.FreeSpace) * 100) / $d.Size), ($d.Size / 1GB) }
+    } catch {}
+    try { $h.tz = [TimeZoneInfo]::Local.Id } catch {}
+    if (Get-Command watchman_profile -ErrorAction SilentlyContinue) { $h.profile = watchman_profile }
+    foreach ($k in $h.Keys) { "{0}`t{1}" -f $k, $h[$k] }
+}

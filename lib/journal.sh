@@ -383,3 +383,28 @@ ORDER BY
   CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
   last_seen_at DESC;"
 }
+# Read-only: EVERY open/regressed finding (any severity) with detail, remediation and its
+# first/last-seen dates — the full worklist report-status turns into the summary-first
+# email/audit report (journal_important_open keeps only the high/critical subset, and
+# journal_list omits detail). Same order as journal_important_open: regressed first, then
+# by severity, newest first within a severity. Pipe-separated:
+# id|severity|risk_tier|status|category|title|detail|remediation|discovered_at|last_seen_at.
+journal_open_detail() {
+    _journal_sqlite "SELECT id,severity,risk_tier,status,category,title,detail,remediation,discovered_at,last_seen_at
+FROM findings
+WHERE status IN ('open','regressed')
+ORDER BY
+  CASE status WHEN 'regressed' THEN 0 ELSE 1 END,
+  CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
+  last_seen_at DESC;"
+}
+# Read-only: the last N points of a tracked metric (newest first), so a report can show
+# the current value AND its direction since the previous run (e.g. lynis_hardening_index
+# 74, was 72). Pipe-separated: value|recorded_at (recorded_at is UTC). Default N=2.
+journal_metric_recent() {
+    local name; name="$(_sql_escape "${1:-}")"
+    local n="${2:-2}"
+    [[ -n "$name" ]] || { echo "journal_metric_recent: metric name required" >&2; return 2; }
+    [[ "$n" =~ ^[0-9]+$ ]] || n=2
+    _journal_sqlite "SELECT value,recorded_at FROM metrics WHERE name='$name' ORDER BY recorded_at DESC, id DESC LIMIT $n;"
+}
