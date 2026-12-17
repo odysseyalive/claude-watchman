@@ -71,7 +71,10 @@ function schedule_run {
     $rc = 0
     $out = ''
     try {
-        $out = & claude -p 'Run /watchman loop' --output-format json 2>> $script:SCHED_RUNLOG
+        # The prompt also TELLS the pass it is the scheduled run, so it never mistakes its own
+        # launcher (run.log's open "starting" line, the watchman run process) for a rival pass.
+        # "loop" must stay the first word after /watchman so the skill routes to that verb.
+        $out = & claude -p "Run /watchman loop — scheduled headless pass started $started by watchman run" --output-format json 2>> $script:SCHED_RUNLOG
         $rc = $LASTEXITCODE
         if ($out -is [System.Array]) { $out = ($out -join "`n") }
     } catch {

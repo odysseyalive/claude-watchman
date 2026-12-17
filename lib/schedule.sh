@@ -141,8 +141,13 @@ _sched_run_pass() {
     # leading slash) is what actually invokes the loop. No --permission-mode /
     # --settings override: claude auto-discovers the repo's .claude/ (the read-only
     # dontAsk loop profile) from the working directory, exactly like the tmux loop.
+    # The prompt also TELLS the pass it is the scheduled run. Without that, a pass that
+    # looks around sees its own open "starting headless loop pass" line, run.lock and the
+    # `watchman run` pid, takes them for a rival pass and stands down. An env var cannot
+    # carry this: the dontAsk profile denies even `echo`, so the pass cannot read one.
+    # "loop" must stay the first word after /watchman so the skill routes to that verb.
     rc=0
-    claude -p "Run /watchman loop" --output-format json >"$out" 2>>"$SCHED_RUNLOG" {_SCHED_LOCKFD}>&- || rc=$?
+    claude -p "Run /watchman loop — scheduled headless pass started $started by watchman run, which holds journal/run.lock" --output-format json >"$out" 2>>"$SCHED_RUNLOG" {_SCHED_LOCKFD}>&- || rc=$?
 
     if command -v jq >/dev/null 2>&1 && [[ -s "$out" ]]; then
         local cost intok outtok cachetok dur turns iserr sid

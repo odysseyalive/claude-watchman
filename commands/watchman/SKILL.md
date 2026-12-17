@@ -27,7 +27,9 @@ The verb arrives as this skill's argument: `/watchman audit`, `/watchman report`
 `/watchman inventory`, `/watchman stats`. Run from the
 claude-watchman repo root (paths below are relative to it). Journal every finding **only**
 through `lib/journal.sh` — never touch `findings.db` directly. If no verb is given, list
-the verbs and stop.
+the verbs and stop. **The verb is the FIRST word of the argument; anything after it is
+context for that verb, not part of the verb.** `loop — scheduled headless pass started …`
+is the `loop` verb, never an unrecognized argument.
 
 **Shell-CLI verbs are not handled here — redirect, don't run.** `selfcheck`, `preflight`,
 `update`, and `uninstall` are the zero-token, bash-only half of claude-watchman; they live
@@ -94,6 +96,15 @@ for headless-run recency), all via `bash lib/wm`. This is the gentler counterpar
 mail. (`watchman status` from the shell opens a read-only session already running this.)
 
 ## loop — ONE pass: observe → journal → delta → conditional report
+
+**If the prompt says "scheduled headless pass started <time> by watchman run", you ARE
+that pass.** `watchman run` already holds the overlap guard (a non-blocking flock on
+`journal/run.lock`; a second pass is skipped before Claude starts), so no other scheduled
+pass can be running. The open "starting headless loop pass" line in `journal/run.log`,
+`journal/run.lock` and the `watchman run` process are YOUR OWN launcher, not a rival.
+Never check for, wait on, or yield to other passes; never stop your own scans; and do not
+end the turn before `correlate-findings` has recorded the run. A pass that stands down
+here leaves no run row and trips the headless health gate.
 
 1. Execute the OBSERVE skills under `skills/grammar/` by following each `SKILL.md`,
    journaling via `lib/journal.sh` only.

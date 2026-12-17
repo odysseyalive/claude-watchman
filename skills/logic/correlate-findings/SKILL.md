@@ -40,7 +40,10 @@ After the observe skills in every `/watchman audit` / `/watchman loop`, before
 4. **Record the run.** In ONE call, once the delta is known:
    `bash lib/wm journal_run_record loop "<summary>"` (use the pass's kind: `loop`, `audit`, …).
    The summary narrates the run: counts of new/regressed/cleared and what stood out. A bare word
-   such as `ok` or `done` is refused. For a long summary, pass `-` and pipe it in on stdin:
+   such as `ok` or `done` is refused. Name the pass truthfully: a pass whose prompt says
+   "scheduled headless pass started <time> by watchman run" is a scheduled headless pass, not
+   an interactive one. Do not write a clock time you have not read (the run row is already
+   time-stamped); if you state one, use the `<time>` from that prompt as written. For a long summary, pass `-` and pipe it in on stdin:
    `printf '%s\n' "<summary>" | bash lib/wm journal_run_record loop -`. Do NOT split this into
    `journal_run_start` + `journal_run_finish`, and do NOT write a helper script to carry the id
    between calls: the loop's dontAsk profile refuses the `$(…)` capture that split needs. This
